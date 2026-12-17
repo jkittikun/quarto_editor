@@ -238,12 +238,40 @@ export function fileTree(paths: string[]): TreeNode {
   return root;
 }
 
-/** True when a document is a Reveal.js presentation (front matter or project-level format). */
-export function isRevealDoc(src: string, projectFormats: string[]): boolean {
-  const head = src.slice(0, 4000);
-  const fm = head.startsWith("---") ? splitFrontMatter(head).meta : {};
-  const fmt = fm.format;
-  const names = typeof fmt === "string" ? [fmt] : fmt && typeof fmt === "object" ? Object.keys(fmt) : [];
-  if (names.length) return names.some((n) => n.startsWith("revealjs"));
-  return projectFormats.some((n) => n.startsWith("revealjs"));
+/** Names of the formats a `format:` value declares (`revealjs`, `{ revealjs: {...}, html: default }`). */
+export function formatNames(fmt: unknown): string[] {
+  if (typeof fmt === "string") return [fmt];
+  if (Array.isArray(fmt)) return fmt.map(String);
+  if (fmt && typeof fmt === "object") return Object.keys(fmt);
+  return [];
+}
+
+/** Reveal.js, or a format from a Quarto extension built on it (`kj-revealjs`). */
+export function isRevealFormat(name: string): boolean {
+  return name.startsWith("revealjs") || name.endsWith("-revealjs");
+}
+
+/**
+ * Formats a document inherits when its front matter names none: those of the nearest folder
+ * metadata (`_metadata.yml` in its folder or one above it; key "" is the project folder), else
+ * the project's. `rel` is the document's path relative to the project.
+ */
+export function inheritedFormats(rel: string, dirFormats: Map<string, string[]>, projectFormats: string[]): string[] {
+  let dir = rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "";
+  for (;;) {
+    const f = dirFormats.get(dir);
+    if (f?.length) return f;
+    if (!dir) return projectFormats;
+    dir = dir.includes("/") ? dir.slice(0, dir.lastIndexOf("/")) : "";
+  }
+}
+
+/**
+ * True when a document is a Reveal.js presentation: its front matter says so, or, when that names
+ * no format, the formats it inherits (see inheritedFormats).
+ */
+export function isRevealDoc(src: string, inherited: string[]): boolean {
+  if (src.charCodeAt(0) === 0xfeff) src = src.slice(1);
+  const names = src.startsWith("---") ? formatNames(splitFrontMatter(src).meta.format) : [];
+  return (names.length ? names : inherited).some(isRevealFormat);
 }

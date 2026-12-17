@@ -7,7 +7,7 @@ import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemir
 import { syntaxTree, ensureSyntaxTree } from "@codemirror/language";
 import type { SyntaxNode } from "@lezer/common";
 import { parseAttrs, type Attrs } from "../core/attrs";
-import { splitFrontMatter } from "../core/project";
+import { splitFrontMatter, isRevealDoc, inheritedFormats } from "../core/project";
 import { parseBracketCitation } from "../core/cite";
 import { scanTargets, XREF_TYPES, type HeadingNumber } from "../core/xref";
 import { escapeHtml, renderBlocks } from "../core/inline";
@@ -70,18 +70,14 @@ export const collapsedField = StateField.define<Map<number, boolean>>({
   },
 });
 
-const slideCache = new WeakMap<Text, boolean>();
-/** True when the document is a Reveal.js presentation (front matter or project format). */
+const slideCache = new WeakMap<Text, { v: boolean; file: string; ver: number }>();
+/** True when the document is a Reveal.js presentation (front matter, folder metadata or project format). */
 function isSlides(doc: Text): boolean {
-  let v = slideCache.get(doc);
-  if (v === undefined) {
-    const head = doc.sliceString(0, Math.min(doc.length, 4000));
-    const fm = head.startsWith("---") ? splitFrontMatter(head).meta : {};
-    const fmt = fm.format;
-    const names = typeof fmt === "string" ? [fmt] : fmt && typeof fmt === "object" ? Object.keys(fmt) : [];
-    v = names.some((n) => n.startsWith("revealjs")) || (!names.length && ctx.projectFormats.some((n) => n.startsWith("revealjs")));
-    slideCache.set(doc, v);
-  }
+  const c = slideCache.get(doc);
+  if (c && c.file === ctx.file && c.ver === ctx.formatsVersion) return c.v;
+  const rel = ctx.file.startsWith(ctx.root + "/") ? ctx.file.slice(ctx.root.length + 1) : ctx.file;
+  const v = isRevealDoc(doc.toString(), inheritedFormats(rel, ctx.dirFormats, ctx.projectFormats));
+  slideCache.set(doc, { v, file: ctx.file, ver: ctx.formatsVersion });
   return v;
 }
 

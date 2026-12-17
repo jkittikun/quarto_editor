@@ -47,6 +47,8 @@ export interface DocInput {
   src: string;
   appendix?: boolean;
   isPart?: boolean;
+  /** In a book project but not among its chapters/appendices: not numbered (a deck, notes). */
+  outsideBook?: boolean;
 }
 
 const HEADING = /^(#{1,6})[ \t]+(.*?)[ \t]*$/;
@@ -297,7 +299,7 @@ export function buildIndex(docs: DocInput[], book: boolean): XrefIndex {
   for (const d of docs) {
     const head = chapterHeader(d.src, d.file);
     let number: string | null = null;
-    if (book && !head.unnumbered && !d.isPart) {
+    if (book && !head.unnumbered && !d.isPart && !d.outsideBook) {
       number = d.appendix ? toLetter(appendixN++) : String(++chapterN);
     }
     chapters.set(d.file, { ...head, number });

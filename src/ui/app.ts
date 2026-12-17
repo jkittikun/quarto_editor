@@ -1,11 +1,12 @@
 import { EditorState } from "@codemirror/state";
+import { load } from "js-yaml";
 import { EditorView } from "@codemirror/view";
 import { type Backend, type KernelMsg, type PythonEnv, joinPath, dirname, relativeTo } from "../backend/types";
-import { parseQuartoYml, bookOrder, insertChapter, removeChapter, isInBook, renameChapter, fileTree, isRevealDoc, type ProjectInfo, type TreeNode } from "../core/project";
+import { parseQuartoYml, bookOrder, insertChapter, removeChapter, isInBook, renameChapter, fileTree, isRevealDoc, inheritedFormats, formatNames, type ProjectInfo, type TreeNode } from "../core/project";
 import { projectTemplate, newDocument, type TemplateKind } from "../core/templates";
 import { defaultPython, canInstallInto, KERNEL_PACKAGES } from "../core/python";
 import { parseFreeze, freezePath, matchFrozen } from "../core/freeze";
-import { buildIndex, scanTargets, type XrefTarget, type HeadingNumber } from "../core/xref";
+import { buildIndex, scanTargets, type XrefTarget, type HeadingNumber, type DocInput } from "../core/xref";
 import { parseBibtex } from "../core/bibtex";
 import { escapeHtml } from "../core/inline";
 import { editorExtensions, fileKind, previewCompartment, previewExtensions, readerCompartment, readerExtensions, lineNumbersCompartment, lineNumberExtensions } from "../editor/setup";
@@ -118,8 +119,8 @@ export class App {
     const isBook = this.info?.type === "book";
     $("#render-book").textContent = isBook ? "Render book" : "Render project";
     $("#render-book").hidden = !this.info;
-    const fmt = this.info?.config.format;
-    ctx.projectFormats = typeof fmt === "string" ? [fmt] : fmt && typeof fmt === "object" ? Object.keys(fmt) : [];
+    ctx.projectFormats = formatNames(this.info?.config.format);
+    await this.loadFolderMetadata();
     this.updateRenderButtons();
     document.title = this.info?.title ? `${this.info.title} — Folio` : "Folio";
     // Load all chapters so cross-references resolve across the whole book
@@ -131,6 +132,24 @@ export class App {
     );
     await this.loadBibliography();
     this.reindex();
+  }
+
+  /** `format:` of every folder metadata file (`_metadata.yml`), so a deck can get revealjs from its folder. */
+  async loadFolderMetadata() {
+    const dirFormats = new Map<string, string[]>();
+    await Promise.all(
+      this.files.filter((f) => /(^|\/)_metadata\.ya?ml$/.test(f)).map(async (f) => {
+        try {
+          const meta = load(await this.backend.readFile(this.abs(f))) as Record<string, unknown> | null;
+          const names = formatNames(meta && typeof meta === "object" ? meta.format : undefined);
+          if (names.length) dirFormats.set(f.includes("/") ? f.slice(0, f.lastIndexOf("/")) : "", names);
+        } catch {
+          /* unreadable or invalid YAML: Quarto will report it */
+        }
+      }),
+    );
+    ctx.dirFormats = dirFormats;
+    ctx.formatsVersion++;
   }
 
   async loadBibliography(extra: string[] = []) {
@@ -150,9 +169,10 @@ export class App {
   reindex() {
     const book = this.info?.type === "book";
     const order = this.info && book ? bookOrder(this.info) : [...this.docsText.keys()].map((f) => ({ file: f, appendix: false, isPart: false }));
-    const docs = order.filter((c) => this.docsText.has(c.file)).map((c) => ({ ...c, src: this.expandIncludes(this.docsText.get(c.file)!, c.file) }));
+    const docs: DocInput[] = order.filter((c) => this.docsText.has(c.file)).map((c) => ({ ...c, src: this.expandIncludes(this.docsText.get(c.file)!, c.file) }));
     // Open documents that are not part of the book still get their own labels indexed
-    for (const [f, src] of this.docsText) if (!docs.some((d) => d.file === f)) docs.push({ file: f, src, appendix: false, isPart: false });
+    // (outside the book's chapters they aren't numbered, as in Quarto: a deck, notes, drafts)
+    for (const [f, src] of this.docsText) if (!docs.some((d) => d.file === f)) docs.push({ file: f, src, appendix: false, isPart: false, outsideBook: book });
     ctx.index = buildIndex(docs, book);
     this.renderSidebar();
   }
@@ -848,7 +868,7 @@ export class App {
     for (const p of paths) {
       const rel = this.rel(p);
       if (rel.startsWith(".folio/")) continue;
-      if (/^_quarto\.ya?ml$/.test(rel)) reloadConfig = true;
+      if (/^_quarto\.ya?ml$/.test(rel) || /(^|\/)_metadata\.ya?ml$/.test(rel)) reloadConfig = true;
       if (/\.bib$/.test(rel)) reloadConfig = true;
       const exists = await this.backend.exists(p).catch(() => false);
       if (exists !== this.files.includes(rel)) reloadList = true;
@@ -877,8 +897,12 @@ export class App {
       }
     }
     if (reloadList) this.files = await this.backend.openProject(this.root);
-    if (reloadConfig) await this.loadProjectConfig();
-    else this.reindex();
+    if (reloadConfig) {
+      await this.loadProjectConfig();
+      this.view.dispatch({ effects: refreshEffect.of(null) });
+      this.updateRenderButtons();
+      this.updateSlidesView();
+    } else this.reindex();
     this.scm?.refreshSoon();
     // documents deleted outside Folio (Finder, git checkout, …)
     for (const p of paths) {
@@ -1009,7 +1033,8 @@ export class App {
 
   /** True when the open document is a Reveal.js presentation. */
   currentIsSlides(): boolean {
-    return !!this.current && fileKind(this.current.path) === "markdown" && isRevealDoc(this.view.state.doc.toString(), ctx.projectFormats);
+    if (!this.current || fileKind(this.current.path) !== "markdown") return false;
+    return isRevealDoc(this.view.state.doc.toString(), inheritedFormats(this.rel(this.current.path), ctx.dirFormats, ctx.projectFormats));
   }
 
   /**

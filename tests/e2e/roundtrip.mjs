@@ -209,6 +209,14 @@ try {
   const slidesLabel = await page.locator("#render-chapter").innerText();
   const bookLabel = await page.locator("#render-book").innerText();
   ok(chapterLabel === "Render chapter" && slidesLabel === "Render slides" && bookLabel === "Render book", `a deck in a book shows Render slides beside Render book (${chapterLabel} → ${slidesLabel}, ${bookLabel})`);
+  // no format in the front matter: it comes from the folder's _metadata.yml
+  mkdirSync(join(book, "week3"), { recursive: true });
+  writeFileSync(join(book, "week3/_metadata.yml"), "format:\n  revealjs:\n    slide-number: true\n");
+  writeFileSync(join(book, "week3/w3.qmd"), "---\ntitle: Week 3\nfooter: x\n---\n\n## How we learn\n");
+  await page.evaluate(() => folio.openProject(folio.root));
+  await page.evaluate((f) => folio.openFile(f), join(book, "week3/w3.qmd"));
+  ok((await page.locator("#render-chapter").innerText()) === "Render slides", "a deck whose format comes from _metadata.yml is slides too");
+  ok(!(await page.locator(".cm-content").innerText()).match(/\d+\.\d+\s*How we learn/), "…and its headings aren't numbered as a chapter");
   await page.evaluate(() => folio.openFile(folio.abs("intro.qmd")));
   ok((await page.locator("#render-chapter").innerText()) === "Render chapter", "back on a chapter the button reads Render chapter");
   const pyH = await page.evaluate(() => document.querySelector("#python-env").getBoundingClientRect().height);
