@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { formatNames, isRevealFormat, inheritedFormats, isRevealDoc } from "../src/core/project";
+import { formatNames, isRevealFormat, inheritedFormats, isRevealDoc, nearestSubProject, type SubProject } from "../src/core/project";
 import { buildIndex } from "../src/core/xref";
 
 describe("Reveal.js detection", () => {
@@ -23,6 +23,23 @@ describe("Reveal.js detection", () => {
     expect(inheritedFormats("week3/extra/more.qmd", dirs, ["html"])).toEqual(["revealjs"]);
     expect(inheritedFormats("ch1.qmd", dirs, ["pdf"])).toEqual(["html"]);
     expect(inheritedFormats("week30/x.qmd", new Map([["week3", ["revealjs"]]]), ["html"])).toEqual(["html"]);
+  });
+
+  it("a nested project (its own _quarto.yml) sets the format of its files", () => {
+    // course-251419/_quarto.yml is a book (html); slides_v2/_quarto.yml is type: default, format: revealjs
+    const subs = new Map<string, SubProject>([["slides_v2", { formats: ["revealjs"], outputDir: "_site" }]]);
+    expect(inheritedFormats("slides_v2/03-image-processing.qmd", new Map(), ["html"], subs)).toEqual(["revealjs"]);
+    expect(inheritedFormats("slides_v2/extra/a.qmd", new Map(), ["html"], subs)).toEqual(["revealjs"]);
+    expect(inheritedFormats("ch1.qmd", new Map(), ["html"], subs)).toEqual(["html"]);
+    // the book's _metadata.yml above the nested project doesn't reach into it
+    expect(inheritedFormats("slides_v2/03.qmd", new Map([["", ["pdf"]]]), ["html"], subs)).toEqual(["revealjs"]);
+    // a nested project with no format: nothing from the book applies either
+    const bare = new Map<string, SubProject>([["notes", { formats: [], outputDir: null }]]);
+    expect(inheritedFormats("notes/a.qmd", new Map(), ["revealjs"], bare)).toEqual([]);
+    expect(nearestSubProject("slides_v2/03.html", subs)).toBe("slides_v2");
+    expect(nearestSubProject("slides/lec1.html", subs)).toBeNull();
+    const deck = '---\ntitle: "การประมวลผลภาพ"\nfooter: "251419"\n---\n\n## วิธีเรียน\n';
+    expect(isRevealDoc(deck, inheritedFormats("slides_v2/03-image-processing.qmd", new Map(), ["html"], subs))).toBe(true);
   });
 
   it("front matter wins; without a format the inherited formats decide", () => {

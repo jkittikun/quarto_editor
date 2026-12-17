@@ -491,8 +491,13 @@ export function folioApi(opts: { defaultRoot?: string; kernelScript: string }): 
                 if (m) {
                   // project output is relative to the root; a file rendered on its own (a deck in a book) to its folder
                   const rep = m[1].trim();
-                  const beside = target ? path.resolve(path.dirname(allowed(target)), rep) : null;
-                  output = !fs.existsSync(path.resolve(cwd, rep)) && beside && fs.existsSync(beside) ? beside : path.resolve(cwd, rep);
+                  // or to a nested project (its own _quarto.yml): try each folder from the file's up to the root
+                  output = path.resolve(cwd, rep);
+                  if (!fs.existsSync(output) && target) {
+                    for (let d = path.dirname(allowed(target)); d.startsWith(cwd + path.sep); d = path.dirname(d)) {
+                      if (fs.existsSync(path.resolve(d, rep))) { output = path.resolve(d, rep); break; }
+                    }
+                  }
                 }
                 send("render", { req: id, line });
               };

@@ -217,6 +217,17 @@ try {
   await page.evaluate((f) => folio.openFile(f), join(book, "week3/w3.qmd"));
   ok((await page.locator("#render-chapter").innerText()) === "Render slides", "a deck whose format comes from _metadata.yml is slides too");
   ok(!(await page.locator(".cm-content").innerText()).match(/\d+\.\d+\s*How we learn/), "…and its headings aren't numbered as a chapter");
+  // a nested project: slides_v2/_quarto.yml (type: default, format: revealjs) inside the book folder
+  mkdirSync(join(book, "slides_v2/_site"), { recursive: true });
+  writeFileSync(join(book, "slides_v2/_quarto.yml"), "project:\n  type: default\n  output-dir: _site\nformat:\n  revealjs:\n    slide-number: c/t\n");
+  writeFileSync(join(book, "slides_v2/03-ip.qmd"), "---\ntitle: Image processing\nfooter: x\n---\n\n## Method\n");
+  writeFileSync(join(book, "slides_v2/_site/03-ip.html"), "<html><body><div class=reveal>nested deck</div></body></html>");
+  await page.evaluate(() => folio.openProject(folio.root));
+  await page.evaluate((f) => folio.openFile(f), join(book, "slides_v2/03-ip.qmd"));
+  ok((await page.locator("#render-chapter").innerText()) === "Render slides", "a deck in a nested project (its own _quarto.yml) is slides");
+  await page.click("#view-switch [data-mode=reader]");
+  ok(await waitFor(() => page.evaluate(() => decodeURIComponent(document.querySelector("#slides-frame").src).includes("slides_v2/_site/03-ip.html")), 5000), "…and Reader finds its deck in that project's output dir");
+  await page.click("#view-switch [data-mode=edit]");
   await page.evaluate(() => folio.openFile(folio.abs("intro.qmd")));
   ok((await page.locator("#render-chapter").innerText()) === "Render chapter", "back on a chapter the button reads Render chapter");
   const pyH = await page.evaluate(() => document.querySelector("#python-env").getBoundingClientRect().height);

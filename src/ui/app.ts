@@ -2,7 +2,7 @@ import { EditorState } from "@codemirror/state";
 import { load } from "js-yaml";
 import { EditorView } from "@codemirror/view";
 import { type Backend, type KernelMsg, type PythonEnv, joinPath, dirname, relativeTo } from "../backend/types";
-import { parseQuartoYml, bookOrder, insertChapter, removeChapter, isInBook, renameChapter, fileTree, isRevealDoc, inheritedFormats, formatNames, type ProjectInfo, type TreeNode } from "../core/project";
+import { parseQuartoYml, bookOrder, insertChapter, removeChapter, isInBook, renameChapter, fileTree, isRevealDoc, inheritedFormats, nearestSubProject, formatNames, type ProjectInfo, type SubProject, type TreeNode } from "../core/project";
 import { projectTemplate, newDocument, type TemplateKind } from "../core/templates";
 import { defaultPython, canInstallInto, KERNEL_PACKAGES } from "../core/python";
 import { parseFreeze, freezePath, matchFrozen } from "../core/freeze";
@@ -134,21 +134,34 @@ export class App {
     this.reindex();
   }
 
-  /** `format:` of every folder metadata file (`_metadata.yml`), so a deck can get revealjs from its folder. */
+  /**
+   * Formats set below the project file: every folder metadata file (`_metadata.yml`) and every
+   * nested project (a sub-folder with its own `_quarto.yml`, like a `slides_v2/` deck project
+   * inside a book folder), so a document's format is found the way Quarto finds it.
+   */
   async loadFolderMetadata() {
     const dirFormats = new Map<string, string[]>();
+    const subProjects = new Map<string, SubProject>();
+    const dirOf = (f: string) => (f.includes("/") ? f.slice(0, f.lastIndexOf("/")) : "");
     await Promise.all(
-      this.files.filter((f) => /(^|\/)_metadata\.ya?ml$/.test(f)).map(async (f) => {
+      this.files.filter((f) => /(^|\/)_metadata\.ya?ml$/.test(f) || /\/_quarto\.ya?ml$/.test(f)).map(async (f) => {
         try {
-          const meta = load(await this.backend.readFile(this.abs(f))) as Record<string, unknown> | null;
+          const text = await this.backend.readFile(this.abs(f));
+          if (/_quarto\.ya?ml$/.test(f)) {
+            const info = parseQuartoYml(text);
+            subProjects.set(dirOf(f), { formats: formatNames(info.config?.format), outputDir: info.outputDir ?? null });
+            return;
+          }
+          const meta = load(text) as Record<string, unknown> | null;
           const names = formatNames(meta && typeof meta === "object" ? meta.format : undefined);
-          if (names.length) dirFormats.set(f.includes("/") ? f.slice(0, f.lastIndexOf("/")) : "", names);
+          if (names.length) dirFormats.set(dirOf(f), names);
         } catch {
           /* unreadable or invalid YAML: Quarto will report it */
         }
       }),
     );
     ctx.dirFormats = dirFormats;
+    ctx.subProjects = subProjects;
     ctx.formatsVersion++;
   }
 
@@ -1034,7 +1047,7 @@ export class App {
   /** True when the open document is a Reveal.js presentation. */
   currentIsSlides(): boolean {
     if (!this.current || fileKind(this.current.path) !== "markdown") return false;
-    return isRevealDoc(this.view.state.doc.toString(), inheritedFormats(this.rel(this.current.path), ctx.dirFormats, ctx.projectFormats));
+    return isRevealDoc(this.view.state.doc.toString(), inheritedFormats(this.rel(this.current.path), ctx.dirFormats, ctx.projectFormats, ctx.subProjects));
   }
 
   /**
@@ -1059,10 +1072,19 @@ export class App {
   /** The deck loaded in the Reader iframe. */
   private slidesLoaded: string | null = null;
 
-  /** Where the rendered deck for `src` is: where Quarto last said, beside the source, or under the output dir. */
+  /** Where the rendered deck for `src` is: where Quarto last said, its project's output dir, or beside the source. */
   async slidesHtml(src: string): Promise<string | null> {
     const html = src.replace(/\.\w+$/, ".html");
-    const cands = [this.slideOutputs.get(src), html, this.info?.outputDir ? joinPath(this.root, this.info.outputDir, this.rel(html)) : null];
+    const relHtml = this.rel(html);
+    const subDir = nearestSubProject(relHtml, ctx.subProjects);
+    const outDir = subDir !== null ? ctx.subProjects.get(subDir)!.outputDir : this.info?.outputDir;
+    const inOutDir = outDir
+      ? subDir !== null
+        ? joinPath(this.root, subDir, outDir, relHtml.slice(subDir.length + 1))
+        : joinPath(this.root, outDir, relHtml)
+      : null;
+    // a nested project renders into its output dir; in the opened project a deck renders beside its source
+    const cands = subDir !== null ? [this.slideOutputs.get(src), inOutDir, html] : [this.slideOutputs.get(src), html, inOutDir];
     for (const c of cands) if (c && (await this.backend.exists(c))) return c;
     return null;
   }

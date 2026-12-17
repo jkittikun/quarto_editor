@@ -31,18 +31,24 @@ pub fn parse_output_line(line: &str) -> Option<&str> {
     line.split_once("Output created:").map(|(_, p)| p.trim()).filter(|p| !p.is_empty())
 }
 
-/// Where an "Output created:" path points. Quarto names project output relative to the project
-/// root (`_book/intro.html`), but a file it renders on its own, such as a Reveal.js deck inside a
-/// book, relative to that file's folder (`lec1.html` for `slides/lec1.qmd`).
+/// Where an "Output created:" path points. Quarto names it relative to the project that rendered
+/// the file: the opened one (`_book/intro.html`), a nested project with its own `_quarto.yml`
+/// (`_site/03.html` for `slides_v2/03.qmd`), or, for a file rendered on its own such as a deck in
+/// a book, its folder (`lec1.html` for `slides/lec1.qmd`). Tries the opened root, then each folder
+/// from the file's up to the root.
 pub fn resolve_output(root: &Path, target: Option<&Path>, reported: &str) -> PathBuf {
     let from_root = root.join(reported);
     if from_root.exists() {
         return from_root;
     }
-    match target.and_then(Path::parent) {
-        Some(dir) if dir.join(reported).exists() => dir.join(reported),
-        _ => from_root,
-    }
+    target
+        .and_then(Path::parent)
+        .into_iter()
+        .flat_map(Path::ancestors)
+        .take_while(|d| d.starts_with(root) && *d != root)
+        .map(|d| d.join(reported))
+        .find(|p| p.exists())
+        .unwrap_or(from_root)
 }
 
 /// Run `quarto render` from the Tauri command, streaming lines as `render-log` events.
@@ -196,6 +202,12 @@ mod tests {
         assert_eq!(resolve_output(&dir, Some(&deck), "lec1.html"), dir.join("slides/lec1.html"));
         assert_eq!(resolve_output(&dir, Some(&dir.join("ch1.qmd")), "_book/ch1.html"), dir.join("_book/ch1.html"));
         assert_eq!(resolve_output(&dir, None, "_book/missing.html"), dir.join("_book/missing.html"));
+        // a nested project (slides_v2/_quarto.yml) names its output relative to its own folder
+        std::fs::create_dir_all(dir.join("slides_v2/_site")).unwrap();
+        std::fs::create_dir_all(dir.join("slides_v2/week")).unwrap();
+        std::fs::write(dir.join("slides_v2/_site/03.html"), "x").unwrap();
+        assert_eq!(resolve_output(&dir, Some(&dir.join("slides_v2/03.qmd")), "_site/03.html"), dir.join("slides_v2/_site/03.html"));
+        assert_eq!(resolve_output(&dir, Some(&dir.join("slides_v2/week/03.qmd")), "_site/03.html"), dir.join("slides_v2/_site/03.html"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

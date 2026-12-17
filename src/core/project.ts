@@ -251,18 +251,40 @@ export function isRevealFormat(name: string): boolean {
   return name.startsWith("revealjs") || name.endsWith("-revealjs");
 }
 
+/** A Quarto project in a sub-folder of the opened one (its own `_quarto.yml`), e.g. `slides_v2/`. */
+export interface SubProject {
+  formats: string[];
+  outputDir: string | null;
+}
+
+const parentDir = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
+
+/** The folder (relative) of the nested project a document belongs to, or null for the opened project. */
+export function nearestSubProject(rel: string, subProjects: Map<string, SubProject>): string | null {
+  for (let dir = parentDir(rel); dir; dir = parentDir(dir)) if (subProjects.has(dir)) return dir;
+  return null;
+}
+
 /**
- * Formats a document inherits when its front matter names none: those of the nearest folder
- * metadata (`_metadata.yml` in its folder or one above it; key "" is the project folder), else
- * the project's. `rel` is the document's path relative to the project.
+ * Formats a document inherits when its front matter names none, as Quarto resolves them: the
+ * nearest folder metadata (`_metadata.yml` in its folder or one above it; key "" is the opened
+ * folder), up to the nearest `_quarto.yml`, whose formats then apply: a nested project's
+ * (`subProjects`) or else the opened project's. `rel` is relative to the opened folder.
  */
-export function inheritedFormats(rel: string, dirFormats: Map<string, string[]>, projectFormats: string[]): string[] {
-  let dir = rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "";
+export function inheritedFormats(
+  rel: string,
+  dirFormats: Map<string, string[]>,
+  projectFormats: string[],
+  subProjects: Map<string, SubProject> = new Map(),
+): string[] {
+  let dir = parentDir(rel);
   for (;;) {
     const f = dirFormats.get(dir);
     if (f?.length) return f;
+    const sub = dir ? subProjects.get(dir) : undefined;
+    if (sub) return sub.formats; // a project boundary: nothing above it applies
     if (!dir) return projectFormats;
-    dir = dir.includes("/") ? dir.slice(0, dir.lastIndexOf("/")) : "";
+    dir = parentDir(dir);
   }
 }
 

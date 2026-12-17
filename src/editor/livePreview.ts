@@ -76,7 +76,7 @@ function isSlides(doc: Text): boolean {
   const c = slideCache.get(doc);
   if (c && c.file === ctx.file && c.ver === ctx.formatsVersion) return c.v;
   const rel = ctx.file.startsWith(ctx.root + "/") ? ctx.file.slice(ctx.root.length + 1) : ctx.file;
-  const v = isRevealDoc(doc.toString(), inheritedFormats(rel, ctx.dirFormats, ctx.projectFormats));
+  const v = isRevealDoc(doc.toString(), inheritedFormats(rel, ctx.dirFormats, ctx.projectFormats, ctx.subProjects));
   slideCache.set(doc, { v, file: ctx.file, ver: ctx.formatsVersion });
   return v;
 }
