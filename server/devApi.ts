@@ -483,7 +483,12 @@ export function folioApi(opts: { defaultRoot?: string; kernelScript: string }): 
               let output: string | null = null;
               const onLine = (line: string) => {
                 const m = /Output created:\s*(.+)$/.exec(line);
-                if (m) output = path.resolve(cwd, m[1].trim());
+                if (m) {
+                  // project output is relative to the root; a file rendered on its own (a deck in a book) to its folder
+                  const rep = m[1].trim();
+                  const beside = target ? path.resolve(path.dirname(allowed(target)), rep) : null;
+                  output = !fs.existsSync(path.resolve(cwd, rep)) && beside && fs.existsSync(beside) ? beside : path.resolve(cwd, rep);
+                }
                 send("render", { req: id, line });
               };
               let open = 2;

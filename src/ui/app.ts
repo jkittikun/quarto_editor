@@ -1,7 +1,7 @@
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { type Backend, type KernelMsg, type PythonEnv, joinPath, dirname, relativeTo } from "../backend/types";
-import { parseQuartoYml, bookOrder, insertChapter, removeChapter, isInBook, renameChapter, fileTree, type ProjectInfo, type TreeNode } from "../core/project";
+import { parseQuartoYml, bookOrder, insertChapter, removeChapter, isInBook, renameChapter, fileTree, isRevealDoc, type ProjectInfo, type TreeNode } from "../core/project";
 import { projectTemplate, newDocument, type TemplateKind } from "../core/templates";
 import { defaultPython, canInstallInto, KERNEL_PACKAGES } from "../core/python";
 import { parseFreeze, freezePath, matchFrozen } from "../core/freeze";
@@ -116,11 +116,11 @@ export class App {
     if (this.info?.error) this.setSaveStatus(`_quarto.yml: ${this.info.error}`, true);
     $("#edit-config").hidden = !ymlName;
     const isBook = this.info?.type === "book";
-    $("#render-chapter").textContent = isBook ? "Render chapter" : "Render";
     $("#render-book").textContent = isBook ? "Render book" : "Render project";
     $("#render-book").hidden = !this.info;
     const fmt = this.info?.config.format;
     ctx.projectFormats = typeof fmt === "string" ? [fmt] : fmt && typeof fmt === "object" ? Object.keys(fmt) : [];
+    this.updateRenderButtons();
     document.title = this.info?.title ? `${this.info.title} — Folio` : "Folio";
     // Load all chapters so cross-references resolve across the whole book
     const chapterFiles = this.info ? bookOrder(this.info).map((c) => c.file) : this.files.filter((f) => DOC_EXT.test(f));
@@ -186,6 +186,7 @@ export class App {
     this.view.setState(doc.state);
     this.applyViewMode();
     this.applyLineNumbers();
+    this.updateRenderButtons();
     if (this.scm?.open) {
       this.scm.render();
       this.scm.renderDiff();
@@ -814,6 +815,7 @@ export class App {
     this.reindexSoon();
     this.scm?.diffSoon();
     this.updateStatusSoon();
+    this.updateRenderButtonsSoon();
   }
 
   async flushSave(doc: OpenDoc) {
@@ -1004,14 +1006,38 @@ export class App {
   // Rendering with quarto
   // -------------------------------------------------------------------------
 
+  /** True when the open document is a Reveal.js presentation. */
+  currentIsSlides(): boolean {
+    return !!this.current && fileKind(this.current.path) === "markdown" && isRevealDoc(this.view.state.doc.toString(), ctx.projectFormats);
+  }
+
+  /**
+   * Name the top-bar buttons after what they will do for the open document: a Reveal.js deck
+   * renders on its own as slides, even inside a book (a whole-book render skips it).
+   */
+  updateRenderButtons() {
+    const slides = this.currentIsSlides();
+    const isBook = this.info?.type === "book";
+    const inBook = !this.current || isInBook(this.info, this.rel(this.current.path));
+    const btn = $("#render-chapter");
+    btn.textContent = slides ? "Render slides" : isBook ? (inBook ? "Render chapter" : "Render file") : "Render";
+    btn.title = slides ? "quarto render these slides and open them in the browser (⇧⌘R)" : `quarto render this ${isBook && inBook ? "chapter" : "file"} (⇧⌘R)`;
+    $("#export-pdf").title = slides
+      ? "Render the slides, open them in the browser and print to PDF from there"
+      : "Export PDF with Quarto (whole book for book projects)";
+  }
+  private updateRenderButtonsSoon = debounce(() => this.updateRenderButtons(), 400);
+
   async exportPdf() {
     if (!this.root) return;
+    // Reveal.js has no Quarto PDF format (--to pdf would make a LaTeX article): print the deck instead.
+    if (this.currentIsSlides()) return this.render(false, { printSlides: true });
     const book = this.info?.type === "book";
     if (!book && !this.current) return this.setSaveStatus("Open a document to export", true);
     return this.render(book, { to: "pdf" });
   }
 
-  async render(whole: boolean, opts: { to?: string } = {}) {
+  async render(whole: boolean, opts: { to?: string; printSlides?: boolean } = {}) {
     if (!this.root) return;
     if (this.current) await this.flushSave(this.current);
     if (!(await this.ensureRenderPython(whole || !this.current ? null : this.current.path))) return;
@@ -1040,8 +1066,16 @@ export class App {
     }
     if (res.ok) {
       let out = res.output;
+      const slides = !!target && this.currentIsSlides();
+      // a deck renders next to its source, even inside a book
+      if (!out && target && slides) out = target.replace(/\.\w+$/, ".html");
       if (!out && this.info?.outputDir && target) {
         out = joinPath(this.root, this.info.outputDir, this.rel(target).replace(/\.\w+$/, ".html"));
+      }
+      if (opts.printSlides) {
+        $("#log-title").textContent = "Slides rendered: print them to PDF from the browser";
+        log.textContent += "\nTo save the slides as PDF: in the browser press E (print view), then File → Print → Save as PDF.\n";
+        log.scrollTop = log.scrollHeight;
       }
       if (out) await this.backend.openExternal(out);
     }

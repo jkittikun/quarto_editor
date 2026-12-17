@@ -24,7 +24,9 @@ It feels like Obsidian or Notion, but it understands Quarto.
   * Outputs are cached in `.folio/cache/`, so reopening a chapter shows them without re-running.
   * Outputs fade when the code has changed since the last run.
 * **Full fidelity when you want it.** **Render chapter** / **Render book** runs `quarto render`,
-  streams the log, and opens the result.
+  streams the log, and opens the result. A Reveal.js deck in the same folder as a book (say
+  `slides/lec1.qmd` with `format: revealjs`) shows **Render slides** instead: it renders on its own,
+  next to its source, and opens in the browser; **Render book** still renders the chapters.
 * **Notion-style inserts.** Type `/` on an empty line for callouts, figures, equations, tables, tabsets,
   theorems, columns, Python cells and Mermaid diagrams. Type `@` to autocomplete labels and citation keys.
 * **Light.** It's a Tauri 2 app that uses the system WebView, so the bundle is a few MB instead of
@@ -156,6 +158,8 @@ when you launch it from Finder.
     Quarto fail with `No module named 'yaml'`.
 * **Export PDF** (top bar): runs `quarto render --to pdf`, for the whole book or for the current
   document. This needs a LaTeX installation; `quarto install tinytex` is the easiest.
+  With a Reveal.js deck open it renders the slides and opens them in the browser to print
+  (press **E** for print view, then Print → Save as PDF), since Reveal.js has no Quarto PDF format.
 * **Layout:** **Render** / **Render book** and **Export PDF** sit in the top bar; the Python and kernel controls live in the bottom bar. Drag the sidebar edge to resize it
   (double-click resets it; the width isn't remembered between launches).
 * **Three views:** the icon switch in the top bar (✎ │ `</>` │ book) picks one of three modes. Folio

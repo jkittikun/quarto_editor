@@ -31,6 +31,20 @@ pub fn parse_output_line(line: &str) -> Option<&str> {
     line.split_once("Output created:").map(|(_, p)| p.trim()).filter(|p| !p.is_empty())
 }
 
+/// Where an "Output created:" path points. Quarto names project output relative to the project
+/// root (`_book/intro.html`), but a file it renders on its own, such as a Reveal.js deck inside a
+/// book, relative to that file's folder (`lec1.html` for `slides/lec1.qmd`).
+pub fn resolve_output(root: &Path, target: Option<&Path>, reported: &str) -> PathBuf {
+    let from_root = root.join(reported);
+    if from_root.exists() {
+        return from_root;
+    }
+    match target.and_then(Path::parent) {
+        Some(dir) if dir.join(reported).exists() => dir.join(reported),
+        _ => from_root,
+    }
+}
+
 /// Run `quarto render` from the Tauri command, streaming lines as `render-log` events.
 pub fn run(
     app: &AppHandle,
@@ -98,12 +112,13 @@ pub fn run_with(
         let emit = emit.clone();
         let output = output.clone();
         let root = root.to_path_buf();
+        let target = target.map(Path::to_path_buf);
         let eof_tx = eof_tx.clone();
         // Detached: if a leftover process keeps the pipe open, the thread ends when it closes.
         std::thread::spawn(move || {
             for line in BufReader::new(stream).lines().map_while(Result::ok) {
                 if let Some(p) = parse_output_line(&line) {
-                    *output.lock().unwrap() = Some(root.join(p));
+                    *output.lock().unwrap() = Some(resolve_output(&root, target.as_deref(), p));
                 }
                 emit(line);
             }
@@ -167,6 +182,20 @@ mod tests {
         let res = run_with(script.to_str().unwrap(), &dir, None, &args, "python3", |_| {}).unwrap();
         assert!(res.ok);
         assert_eq!(res.output.as_deref(), Some(dir.join("_book/book.pdf").to_str().unwrap()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn output_of_a_file_rendered_on_its_own_is_beside_it() {
+        let dir = std::env::temp_dir().join(format!("folio-out-test-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("slides")).unwrap();
+        std::fs::create_dir_all(dir.join("_book")).unwrap();
+        std::fs::write(dir.join("slides/lec1.html"), "x").unwrap();
+        std::fs::write(dir.join("_book/ch1.html"), "x").unwrap();
+        let deck = dir.join("slides/lec1.qmd");
+        assert_eq!(resolve_output(&dir, Some(&deck), "lec1.html"), dir.join("slides/lec1.html"));
+        assert_eq!(resolve_output(&dir, Some(&dir.join("ch1.qmd")), "_book/ch1.html"), dir.join("_book/ch1.html"));
+        assert_eq!(resolve_output(&dir, None, "_book/missing.html"), dir.join("_book/missing.html"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
