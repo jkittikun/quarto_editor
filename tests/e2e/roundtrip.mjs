@@ -559,6 +559,17 @@ try {
       ok(pdfDone && (await page.locator("#log-title").innerText()) === "PDF exported", "Export PDF runs quarto render --to pdf");
       ok((await page.locator("#log").innerText()).includes("fake quarto args: render --to pdf"), "whole book exported with --to pdf");
       ok(existsSync(join(book, "_book/book.pdf")), "_book/book.pdf exists");
+      // Reader on a deck shows the rendered slides in place of the text
+      await page.evaluate((f) => folio.openFile(f), join(book, "slides/lec1.qmd"));
+      await page.click("#view-switch [data-mode=reader]");
+      ok(await waitFor(() => page.locator("#slides-empty").isVisible(), 3000), "Reader on an unrendered deck says it hasn't been rendered");
+      ok(!(await page.locator("#editor").isVisible()), "…in place of the text");
+      await page.click("#slides-render");
+      ok(await waitFor(() => page.evaluate(() => document.querySelector("#slides-frame").src.includes("/slides/lec1.html")), 15000), "Render slides loads the deck into the Reader pane");
+      ok(await waitFor(() => page.frameLocator("#slides-frame").locator(".reveal").count().then((n) => n === 1), 5000), "…and the deck's HTML shows there");
+      ok((await page.locator("#slides-status").innerText()) === "slides/lec1.html", "status shows the rendered file, not stale");
+      await page.click("#view-switch [data-mode=edit]");
+      ok((await page.locator("#editor").isVisible()) && !(await page.locator("#slides-view").isVisible()), "Edit mode brings the text back");
     }
   } else {
     console.log("- quarto not on PATH: skipping render test");

@@ -322,6 +322,11 @@ export function folioApi(opts: { defaultRoot?: string; kernelScript: string }): 
               const { path: p } = await body(req);
               return json(res, { content: fs.readFileSync(allowed(p), "utf8") });
             }
+            case "/api/mtime": {
+              const { path: p } = await body(req);
+              const f = allowed(p);
+              return json(res, { mtime: fs.existsSync(f) ? fs.statSync(f).mtimeMs : null });
+            }
             case "/api/exists": {
               const { path: p } = await body(req);
               return json(res, { exists: fs.existsSync(allowed(p)) });

@@ -169,6 +169,10 @@ when you launch it from Finder.
   * **Source** (⌘2) shows the plain `.qmd` text.
   * **Reader** (⌘3) is read-only and looks like the HTML book: cell options are applied, PDF-only
     content is hidden, and footnotes are listed at the end.
+    On a Reveal.js document (`format: revealjs`) Reader shows the deck Quarto rendered, inside the
+    app: click it and use the arrow keys. **Render slides** in the bar above it updates it after
+    edits (the bar says when the deck is older than the source); **Open in browser** is there for
+    full screen and speaker view.
 * **Hover previews:** hover a cross-reference (`@fig-…`, `@tbl-…`, `@eq-…`, `@thm-…`, `@sec-…`), a
   citation or a footnote to preview it.
   **A− / A+** change the text size.

@@ -43,8 +43,16 @@ export class TauriBackend implements Backend {
   exists(path: string) {
     return invoke<boolean>("path_exists", { path });
   }
+  mtime(path: string) {
+    return invoke<number | null>("file_mtime", { path });
+  }
   fileUrl(path: string) {
     return convertFileSrc(path);
+  }
+  pageUrl(path: string) {
+    // the folio:// scheme (src-tauri/src/pages.rs) keeps the folders, so relative links resolve
+    const base = navigator.userAgent.includes("Windows") ? "http://folio.localhost" : "folio://localhost";
+    return base + path.split("/").map(encodeURIComponent).join("/");
   }
   onFsChange(cb: (paths: string[]) => void) {
     listen<string[]>("fs-change", (e) => cb(e.payload));

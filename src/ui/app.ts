@@ -287,6 +287,7 @@ export class App {
     ctx.reader = mode === "reader";
     document.body.classList.toggle("reader-mode", mode === "reader");
     document.body.classList.toggle("source-mode", mode === "source");
+    this.updateSlidesView();
     for (const b of document.querySelectorAll<HTMLButtonElement>("#view-switch [data-mode]")) {
       const on = b.dataset.mode === mode;
       b.classList.toggle("active", on);
@@ -1028,6 +1029,53 @@ export class App {
   }
   private updateRenderButtonsSoon = debounce(() => this.updateRenderButtons(), 400);
 
+  /** Rendered deck per source file, as Quarto last reported it. */
+  private slideOutputs = new Map<string, string>();
+  /** The deck loaded in the Reader iframe. */
+  private slidesLoaded: string | null = null;
+
+  /** Where the rendered deck for `src` is: where Quarto last said, beside the source, or under the output dir. */
+  async slidesHtml(src: string): Promise<string | null> {
+    const html = src.replace(/\.\w+$/, ".html");
+    const cands = [this.slideOutputs.get(src), html, this.info?.outputDir ? joinPath(this.root, this.info.outputDir, this.rel(html)) : null];
+    for (const c of cands) if (c && (await this.backend.exists(c))) return c;
+    return null;
+  }
+
+  /** Reader on a Reveal.js document shows the deck Quarto rendered, in place of the text. */
+  async updateSlidesView(reload = false) {
+    const frame = $<HTMLIFrameElement>("#slides-frame");
+    const unload = () => {
+      if (!this.slidesLoaded) return;
+      frame.src = "about:blank"; // stops the deck (videos, timers) when it isn't on screen
+      this.slidesLoaded = null;
+    };
+    const doc = this.current;
+    const show = this.viewMode === "reader" && this.currentIsSlides();
+    document.body.classList.toggle("slides-mode", show);
+    $("#slides-view").hidden = !show;
+    if (!show || !doc) return unload();
+    const html = await this.slidesHtml(doc.path);
+    if (this.current !== doc || this.viewMode !== "reader") return; // moved on while we looked
+    $("#slides-empty").hidden = !!html;
+    frame.hidden = !html;
+    $("#slides-open").hidden = !html;
+    const status = $("#slides-status");
+    if (!html) {
+      status.textContent = this.rel(doc.path);
+      status.classList.remove("stale");
+      return unload();
+    }
+    const [ts, th] = await Promise.all([this.backend.mtime(doc.path), this.backend.mtime(html)]);
+    const stale = doc.dirty || (ts !== null && th !== null && ts > th + 1000);
+    status.textContent = stale ? `${this.rel(html)} · older than your edits: render again to update` : this.rel(html);
+    status.classList.toggle("stale", stale);
+    if (reload || this.slidesLoaded !== html) {
+      frame.src = this.backend.pageUrl(html) + `?t=${Date.now()}`;
+      this.slidesLoaded = html;
+    }
+  }
+
   async exportPdf() {
     if (!this.root) return;
     // Reveal.js has no Quarto PDF format (--to pdf would make a LaTeX article): print the deck instead.
@@ -1071,6 +1119,13 @@ export class App {
       if (!out && target && slides) out = target.replace(/\.\w+$/, ".html");
       if (!out && this.info?.outputDir && target) {
         out = joinPath(this.root, this.info.outputDir, this.rel(target).replace(/\.\w+$/, ".html"));
+      }
+      if (slides && out) this.slideOutputs.set(target!, out);
+      // Reader shows the deck in place: reload it there instead of opening the browser
+      if (slides && !opts.printSlides && this.viewMode === "reader" && this.current?.path === target) {
+        await this.updateSlidesView(true);
+        $("#log-panel").hidden = true;
+        return;
       }
       if (opts.printSlides) {
         $("#log-title").textContent = "Slides rendered: print them to PDF from the browser";
@@ -1128,6 +1183,8 @@ export class App {
     $("#render-book").onclick = () => this.render(true);
     $("#run-all").onclick = () => this.runAll();
     $("#export-pdf").onclick = () => this.exportPdf();
+    $("#slides-render").onclick = () => this.render(false);
+    $("#slides-open").onclick = () => this.slidesLoaded && this.backend.openExternal(this.slidesLoaded);
     $("#toggle-lines").onclick = () => this.toggleLineNumbers();
     $("#outline").addEventListener("keydown", (e) => this.onSidebarKey(e));
     this.viewMode = this.loadViewMode();
