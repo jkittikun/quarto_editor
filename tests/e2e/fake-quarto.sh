@@ -20,6 +20,11 @@ if [[ " $* " == *" --to revealjs "* ]]; then
   echo "<html><body><div class=reveal>fake slides</div></body></html>" > "$out"
   echo "Output created: $out"
   exit 0
+elif [[ "$2" == *.qmd ]] && grep -q "format: revealjs" "$2"; then
+  # like Quarto: a deck renders beside its source, reported relative to its folder
+  out="${2%.*}.html"
+  echo "<html><body><div class=reveal>fake slides</div></body></html>" > "$out"
+  echo "Output created: $(basename "$out")"
 elif [[ " $* " == *" --to pdf "* ]]; then
   echo "%PDF-1.4 fake" > _book/book.pdf
   echo "Output created: _book/book.pdf"

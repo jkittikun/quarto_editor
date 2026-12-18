@@ -3,6 +3,7 @@
 
 mod git;
 mod kernel;
+mod pages;
 mod project;
 mod render;
 
@@ -75,6 +76,17 @@ fn open_project(app: AppHandle, state: State<'_, AppState>, root: String) -> Cmd
         }
     }
     Ok(project::list_files(&root))
+}
+
+/// Last-modified time in milliseconds since the epoch, or `None` when the file doesn't exist.
+#[tauri::command]
+fn file_mtime(state: State<'_, AppState>, path: String) -> CmdResult<Option<f64>> {
+    let p = checked(&state, &path)?;
+    Ok(std::fs::metadata(&p)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs_f64() * 1000.0))
 }
 
 #[tauri::command]
@@ -373,11 +385,16 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(AppState::default())
+        .register_uri_scheme_protocol("folio", |ctx, req| {
+            let roots = ctx.app_handle().state::<AppState>().roots.lock().unwrap().clone();
+            pages::respond(&roots, req.uri().path())
+        })
         .invoke_handler(tauri::generate_handler![
             open_project,
             read_file,
             write_file,
             path_exists,
+            file_mtime,
             kernel_send,
             render,
             open_external,

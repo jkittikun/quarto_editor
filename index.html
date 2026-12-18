@@ -73,6 +73,19 @@
         </div>
         <section id="start-panel" hidden></section>
         <div id="editor"></div>
+        <section id="slides-view" hidden aria-label="Rendered slides">
+          <div class="slides-bar">
+            <span id="slides-status"></span>
+            <span class="spacer"></span>
+            <button id="slides-render" title="quarto render these slides (⇧⌘R)">Render slides</button>
+            <button id="slides-open" title="Open the rendered slides in the browser (full screen, speaker view)">Open in browser</button>
+          </div>
+          <iframe id="slides-frame" title="Rendered slides"></iframe>
+          <div id="slides-empty" hidden>
+            <p>These slides haven't been rendered yet.</p>
+            <p class="hint">Reader shows the HTML Quarto makes. Render once; after that, render again to see your edits.</p>
+          </div>
+        </section>
         <section id="log-panel" hidden>
           <header><span id="log-title">Render</span><button id="log-close" class="icon">✕</button></header>
           <pre id="log"></pre>

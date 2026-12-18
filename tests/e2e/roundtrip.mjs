@@ -201,6 +201,35 @@ try {
   ok(inFooter, "kernel controls are in the bottom bar");
   const topBar = await page.evaluate(() => [...document.querySelectorAll("#toolbar button[id]")].map((b) => b.id).filter((id) => /render|export|present/.test(id)).join(","));
   ok(topBar === "render-chapter,render-book,export-pdf", `Render buttons sit in the top bar before Export PDF (${topBar})`);
+  // a Reveal.js deck inside the book: the first button renders it as slides
+  mkdirSync(join(book, "slides"), { recursive: true });
+  writeFileSync(join(book, "slides/lec1.qmd"), "---\ntitle: Lecture 1\nformat: revealjs\n---\n\n## One\n");
+  const chapterLabel = await page.locator("#render-chapter").innerText();
+  await page.evaluate((f) => folio.openFile(f), join(book, "slides/lec1.qmd"));
+  const slidesLabel = await page.locator("#render-chapter").innerText();
+  const bookLabel = await page.locator("#render-book").innerText();
+  ok(chapterLabel === "Render chapter" && slidesLabel === "Render slides" && bookLabel === "Render book", `a deck in a book shows Render slides beside Render book (${chapterLabel} → ${slidesLabel}, ${bookLabel})`);
+  // no format in the front matter: it comes from the folder's _metadata.yml
+  mkdirSync(join(book, "week3"), { recursive: true });
+  writeFileSync(join(book, "week3/_metadata.yml"), "format:\n  revealjs:\n    slide-number: true\n");
+  writeFileSync(join(book, "week3/w3.qmd"), "---\ntitle: Week 3\nfooter: x\n---\n\n## How we learn\n");
+  await page.evaluate(() => folio.openProject(folio.root));
+  await page.evaluate((f) => folio.openFile(f), join(book, "week3/w3.qmd"));
+  ok((await page.locator("#render-chapter").innerText()) === "Render slides", "a deck whose format comes from _metadata.yml is slides too");
+  ok(!(await page.locator(".cm-content").innerText()).match(/\d+\.\d+\s*How we learn/), "…and its headings aren't numbered as a chapter");
+  // a nested project: slides_v2/_quarto.yml (type: default, format: revealjs) inside the book folder
+  mkdirSync(join(book, "slides_v2/_site"), { recursive: true });
+  writeFileSync(join(book, "slides_v2/_quarto.yml"), "project:\n  type: default\n  output-dir: _site\nformat:\n  revealjs:\n    slide-number: c/t\n");
+  writeFileSync(join(book, "slides_v2/03-ip.qmd"), "---\ntitle: Image processing\nfooter: x\n---\n\n## Method\n");
+  writeFileSync(join(book, "slides_v2/_site/03-ip.html"), "<html><body><div class=reveal>nested deck</div></body></html>");
+  await page.evaluate(() => folio.openProject(folio.root));
+  await page.evaluate((f) => folio.openFile(f), join(book, "slides_v2/03-ip.qmd"));
+  ok((await page.locator("#render-chapter").innerText()) === "Render slides", "a deck in a nested project (its own _quarto.yml) is slides");
+  await page.click("#view-switch [data-mode=reader]");
+  ok(await waitFor(() => page.evaluate(() => decodeURIComponent(document.querySelector("#slides-frame").src).includes("slides_v2/_site/03-ip.html")), 5000), "…and Reader finds its deck in that project's output dir");
+  await page.click("#view-switch [data-mode=edit]");
+  await page.evaluate(() => folio.openFile(folio.abs("intro.qmd")));
+  ok((await page.locator("#render-chapter").innerText()) === "Render chapter", "back on a chapter the button reads Render chapter");
   const pyH = await page.evaluate(() => document.querySelector("#python-env").getBoundingClientRect().height);
   const barH = await page.evaluate(() => document.querySelector("#statusbar").getBoundingClientRect().height);
   ok(pyH < 24 && barH < 30, `Python status fits on one line (button ${pyH}px, bar ${barH}px)`);
@@ -549,6 +578,17 @@ try {
       ok(pdfDone && (await page.locator("#log-title").innerText()) === "PDF exported", "Export PDF runs quarto render --to pdf");
       ok((await page.locator("#log").innerText()).includes("fake quarto args: render --to pdf"), "whole book exported with --to pdf");
       ok(existsSync(join(book, "_book/book.pdf")), "_book/book.pdf exists");
+      // Reader on a deck shows the rendered slides in place of the text
+      await page.evaluate((f) => folio.openFile(f), join(book, "slides/lec1.qmd"));
+      await page.click("#view-switch [data-mode=reader]");
+      ok(await waitFor(() => page.locator("#slides-empty").isVisible(), 3000), "Reader on an unrendered deck says it hasn't been rendered");
+      ok(!(await page.locator("#editor").isVisible()), "…in place of the text");
+      await page.click("#slides-render");
+      ok(await waitFor(() => page.evaluate(() => document.querySelector("#slides-frame").src.includes("/slides/lec1.html")), 15000), "Render slides loads the deck into the Reader pane");
+      ok(await waitFor(() => page.frameLocator("#slides-frame").locator(".reveal").count().then((n) => n === 1), 5000), "…and the deck's HTML shows there");
+      ok((await page.locator("#slides-status").innerText()) === "slides/lec1.html", "status shows the rendered file, not stale");
+      await page.click("#view-switch [data-mode=edit]");
+      ok((await page.locator("#editor").isVisible()) && !(await page.locator("#slides-view").isVisible()), "Edit mode brings the text back");
     }
   } else {
     console.log("- quarto not on PATH: skipping render test");

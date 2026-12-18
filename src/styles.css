@@ -124,6 +124,19 @@ body.focus-mode #toolbar:hover { opacity: 1; }
 #kernel-status[data-state="error"] { color: var(--important); }
 #editor { flex: 1; min-height: 0; position: relative; }
 #editor .cm-editor { height: 100%; }
+/* Reader on a Reveal.js document: the rendered deck replaces the text */
+body.slides-mode #editor { display: none; }
+#slides-view { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
+#slides-view[hidden] { display: none; }
+.slides-bar { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--border); font-size: 12.5px; color: var(--muted); }
+.slides-bar .spacer { flex: 1; }
+#slides-status.stale { color: var(--warn, #b26b00); }
+#slides-frame { flex: 1; min-height: 0; width: 100%; border: 0; display: block; background: #fff; }
+#slides-frame[hidden] { display: none; }
+#slides-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; color: var(--muted); text-align: center; padding: 24px; }
+#slides-empty[hidden] { display: none; }
+#slides-empty p { margin: 0; }
+#slides-empty .hint { font-size: 12.5px; opacity: .8; max-width: 36em; }
 #statusbar {
   display: flex; align-items: center; gap: 4px; padding: 2px 8px; font-size: 11.5px; color: var(--muted);
   border-top: 1px solid var(--border); white-space: nowrap; overflow: hidden; -webkit-user-select: none; user-select: none;

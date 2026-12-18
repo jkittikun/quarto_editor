@@ -238,12 +238,62 @@ export function fileTree(paths: string[]): TreeNode {
   return root;
 }
 
-/** True when a document is a Reveal.js presentation (front matter or project-level format). */
-export function isRevealDoc(src: string, projectFormats: string[]): boolean {
-  const head = src.slice(0, 4000);
-  const fm = head.startsWith("---") ? splitFrontMatter(head).meta : {};
-  const fmt = fm.format;
-  const names = typeof fmt === "string" ? [fmt] : fmt && typeof fmt === "object" ? Object.keys(fmt) : [];
-  if (names.length) return names.some((n) => n.startsWith("revealjs"));
-  return projectFormats.some((n) => n.startsWith("revealjs"));
+/** Names of the formats a `format:` value declares (`revealjs`, `{ revealjs: {...}, html: default }`). */
+export function formatNames(fmt: unknown): string[] {
+  if (typeof fmt === "string") return [fmt];
+  if (Array.isArray(fmt)) return fmt.map(String);
+  if (fmt && typeof fmt === "object") return Object.keys(fmt);
+  return [];
+}
+
+/** Reveal.js, or a format from a Quarto extension built on it (`kj-revealjs`). */
+export function isRevealFormat(name: string): boolean {
+  return name.startsWith("revealjs") || name.endsWith("-revealjs");
+}
+
+/** A Quarto project in a sub-folder of the opened one (its own `_quarto.yml`), e.g. `slides_v2/`. */
+export interface SubProject {
+  formats: string[];
+  outputDir: string | null;
+}
+
+const parentDir = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
+
+/** The folder (relative) of the nested project a document belongs to, or null for the opened project. */
+export function nearestSubProject(rel: string, subProjects: Map<string, SubProject>): string | null {
+  for (let dir = parentDir(rel); dir; dir = parentDir(dir)) if (subProjects.has(dir)) return dir;
+  return null;
+}
+
+/**
+ * Formats a document inherits when its front matter names none, as Quarto resolves them: the
+ * nearest folder metadata (`_metadata.yml` in its folder or one above it; key "" is the opened
+ * folder), up to the nearest `_quarto.yml`, whose formats then apply: a nested project's
+ * (`subProjects`) or else the opened project's. `rel` is relative to the opened folder.
+ */
+export function inheritedFormats(
+  rel: string,
+  dirFormats: Map<string, string[]>,
+  projectFormats: string[],
+  subProjects: Map<string, SubProject> = new Map(),
+): string[] {
+  let dir = parentDir(rel);
+  for (;;) {
+    const f = dirFormats.get(dir);
+    if (f?.length) return f;
+    const sub = dir ? subProjects.get(dir) : undefined;
+    if (sub) return sub.formats; // a project boundary: nothing above it applies
+    if (!dir) return projectFormats;
+    dir = parentDir(dir);
+  }
+}
+
+/**
+ * True when a document is a Reveal.js presentation: its front matter says so, or, when that names
+ * no format, the formats it inherits (see inheritedFormats).
+ */
+export function isRevealDoc(src: string, inherited: string[]): boolean {
+  if (src.charCodeAt(0) === 0xfeff) src = src.slice(1);
+  const names = src.startsWith("---") ? formatNames(splitFrontMatter(src).meta.format) : [];
+  return (names.length ? names : inherited).some(isRevealFormat);
 }

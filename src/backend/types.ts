@@ -51,8 +51,12 @@ export interface Backend {
   /** Move a file to the Trash (desktop) or `.folio/trash` (browser mode). */
   deleteFile(path: string): Promise<void>;
   exists(path: string): Promise<boolean>;
+  /** Last-modified time (ms since the epoch), or null when the file doesn't exist. */
+  mtime(path: string): Promise<number | null>;
   /** URL that the webview can load for a local file (images, rendered HTML). */
   fileUrl(path: string): string;
+  /** URL for a rendered page that loads its own relative files (a Reveal.js deck in an iframe). */
+  pageUrl(path: string): string;
   /** Subscribe to file changes under the opened project (absolute paths). */
   onFsChange(cb: (paths: string[]) => void): void;
 

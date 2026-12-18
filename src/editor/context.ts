@@ -19,6 +19,12 @@ export interface EditorContext {
   kernelAvailable: boolean;
   /** Output formats declared by the project (_quarto.yml `format:` keys). */
   projectFormats: string[];
+  /** Formats set by folder metadata: folder (relative, "" for the root) → `_metadata.yml` `format:` keys. */
+  dirFormats: Map<string, string[]>;
+  /** Nested Quarto projects: folder (relative) → its `_quarto.yml` formats and output dir. */
+  subProjects: Map<string, import("../core/project").SubProject>;
+  /** Bumped whenever projectFormats or dirFormats change. */
+  formatsVersion: number;
   /** Reader view: read-only, rendered like the HTML book (no source reveal). */
   reader: boolean;
   /** Source text of another project file (absolute path), or null if not loaded yet (loading starts). */
@@ -43,6 +49,9 @@ export const ctx: EditorContext = {
   runAbove: () => {},
   kernelAvailable: true,
   projectFormats: [],
+  dirFormats: new Map(),
+  subProjects: new Map(),
+  formatsVersion: 0,
   reader: false,
   sourceOf: () => null,
   openFile: () => {},

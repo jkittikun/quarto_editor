@@ -64,8 +64,14 @@ export class HttpBackend implements Backend {
   async exists(path: string) {
     return (await this.api("/api/exists", { path })).exists as boolean;
   }
+  async mtime(path: string) {
+    return (await this.api("/api/mtime", { path })).mtime as number | null;
+  }
   fileUrl(path: string) {
     return "/folio-fs" + path.split("/").map(encodeURIComponent).join("/");
+  }
+  pageUrl(path: string) {
+    return this.fileUrl(path);
   }
   onFsChange(cb: (paths: string[]) => void) {
     this.fsCbs.push(cb);

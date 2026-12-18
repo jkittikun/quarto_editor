@@ -322,6 +322,11 @@ export function folioApi(opts: { defaultRoot?: string; kernelScript: string }): 
               const { path: p } = await body(req);
               return json(res, { content: fs.readFileSync(allowed(p), "utf8") });
             }
+            case "/api/mtime": {
+              const { path: p } = await body(req);
+              const f = allowed(p);
+              return json(res, { mtime: fs.existsSync(f) ? fs.statSync(f).mtimeMs : null });
+            }
             case "/api/exists": {
               const { path: p } = await body(req);
               return json(res, { exists: fs.existsSync(allowed(p)) });
@@ -483,7 +488,17 @@ export function folioApi(opts: { defaultRoot?: string; kernelScript: string }): 
               let output: string | null = null;
               const onLine = (line: string) => {
                 const m = /Output created:\s*(.+)$/.exec(line);
-                if (m) output = path.resolve(cwd, m[1].trim());
+                if (m) {
+                  // project output is relative to the root; a file rendered on its own (a deck in a book) to its folder
+                  const rep = m[1].trim();
+                  // or to a nested project (its own _quarto.yml): try each folder from the file's up to the root
+                  output = path.resolve(cwd, rep);
+                  if (!fs.existsSync(output) && target) {
+                    for (let d = path.dirname(allowed(target)); d.startsWith(cwd + path.sep); d = path.dirname(d)) {
+                      if (fs.existsSync(path.resolve(d, rep))) { output = path.resolve(d, rep); break; }
+                    }
+                  }
+                }
                 send("render", { req: id, line });
               };
               let open = 2;

@@ -1,11 +1,12 @@
 import { EditorState } from "@codemirror/state";
+import { load } from "js-yaml";
 import { EditorView } from "@codemirror/view";
 import { type Backend, type KernelMsg, type PythonEnv, joinPath, dirname, relativeTo } from "../backend/types";
-import { parseQuartoYml, bookOrder, insertChapter, removeChapter, isInBook, renameChapter, fileTree, type ProjectInfo, type TreeNode } from "../core/project";
+import { parseQuartoYml, bookOrder, insertChapter, removeChapter, isInBook, renameChapter, fileTree, isRevealDoc, inheritedFormats, nearestSubProject, formatNames, type ProjectInfo, type SubProject, type TreeNode } from "../core/project";
 import { projectTemplate, newDocument, type TemplateKind } from "../core/templates";
 import { defaultPython, canInstallInto, KERNEL_PACKAGES } from "../core/python";
 import { parseFreeze, freezePath, matchFrozen } from "../core/freeze";
-import { buildIndex, scanTargets, type XrefTarget, type HeadingNumber } from "../core/xref";
+import { buildIndex, scanTargets, type XrefTarget, type HeadingNumber, type DocInput } from "../core/xref";
 import { parseBibtex } from "../core/bibtex";
 import { escapeHtml } from "../core/inline";
 import { editorExtensions, fileKind, previewCompartment, previewExtensions, readerCompartment, readerExtensions, lineNumbersCompartment, lineNumberExtensions } from "../editor/setup";
@@ -116,11 +117,11 @@ export class App {
     if (this.info?.error) this.setSaveStatus(`_quarto.yml: ${this.info.error}`, true);
     $("#edit-config").hidden = !ymlName;
     const isBook = this.info?.type === "book";
-    $("#render-chapter").textContent = isBook ? "Render chapter" : "Render";
     $("#render-book").textContent = isBook ? "Render book" : "Render project";
     $("#render-book").hidden = !this.info;
-    const fmt = this.info?.config.format;
-    ctx.projectFormats = typeof fmt === "string" ? [fmt] : fmt && typeof fmt === "object" ? Object.keys(fmt) : [];
+    ctx.projectFormats = formatNames(this.info?.config.format);
+    await this.loadFolderMetadata();
+    this.updateRenderButtons();
     document.title = this.info?.title ? `${this.info.title} — Folio` : "Folio";
     // Load all chapters so cross-references resolve across the whole book
     const chapterFiles = this.info ? bookOrder(this.info).map((c) => c.file) : this.files.filter((f) => DOC_EXT.test(f));
@@ -131,6 +132,37 @@ export class App {
     );
     await this.loadBibliography();
     this.reindex();
+  }
+
+  /**
+   * Formats set below the project file: every folder metadata file (`_metadata.yml`) and every
+   * nested project (a sub-folder with its own `_quarto.yml`, like a `slides_v2/` deck project
+   * inside a book folder), so a document's format is found the way Quarto finds it.
+   */
+  async loadFolderMetadata() {
+    const dirFormats = new Map<string, string[]>();
+    const subProjects = new Map<string, SubProject>();
+    const dirOf = (f: string) => (f.includes("/") ? f.slice(0, f.lastIndexOf("/")) : "");
+    await Promise.all(
+      this.files.filter((f) => /(^|\/)_metadata\.ya?ml$/.test(f) || /\/_quarto\.ya?ml$/.test(f)).map(async (f) => {
+        try {
+          const text = await this.backend.readFile(this.abs(f));
+          if (/_quarto\.ya?ml$/.test(f)) {
+            const info = parseQuartoYml(text);
+            subProjects.set(dirOf(f), { formats: formatNames(info.config?.format), outputDir: info.outputDir ?? null });
+            return;
+          }
+          const meta = load(text) as Record<string, unknown> | null;
+          const names = formatNames(meta && typeof meta === "object" ? meta.format : undefined);
+          if (names.length) dirFormats.set(dirOf(f), names);
+        } catch {
+          /* unreadable or invalid YAML: Quarto will report it */
+        }
+      }),
+    );
+    ctx.dirFormats = dirFormats;
+    ctx.subProjects = subProjects;
+    ctx.formatsVersion++;
   }
 
   async loadBibliography(extra: string[] = []) {
@@ -150,9 +182,10 @@ export class App {
   reindex() {
     const book = this.info?.type === "book";
     const order = this.info && book ? bookOrder(this.info) : [...this.docsText.keys()].map((f) => ({ file: f, appendix: false, isPart: false }));
-    const docs = order.filter((c) => this.docsText.has(c.file)).map((c) => ({ ...c, src: this.expandIncludes(this.docsText.get(c.file)!, c.file) }));
+    const docs: DocInput[] = order.filter((c) => this.docsText.has(c.file)).map((c) => ({ ...c, src: this.expandIncludes(this.docsText.get(c.file)!, c.file) }));
     // Open documents that are not part of the book still get their own labels indexed
-    for (const [f, src] of this.docsText) if (!docs.some((d) => d.file === f)) docs.push({ file: f, src, appendix: false, isPart: false });
+    // (outside the book's chapters they aren't numbered, as in Quarto: a deck, notes, drafts)
+    for (const [f, src] of this.docsText) if (!docs.some((d) => d.file === f)) docs.push({ file: f, src, appendix: false, isPart: false, outsideBook: book });
     ctx.index = buildIndex(docs, book);
     this.renderSidebar();
   }
@@ -186,6 +219,7 @@ export class App {
     this.view.setState(doc.state);
     this.applyViewMode();
     this.applyLineNumbers();
+    this.updateRenderButtons();
     if (this.scm?.open) {
       this.scm.render();
       this.scm.renderDiff();
@@ -286,6 +320,7 @@ export class App {
     ctx.reader = mode === "reader";
     document.body.classList.toggle("reader-mode", mode === "reader");
     document.body.classList.toggle("source-mode", mode === "source");
+    this.updateSlidesView();
     for (const b of document.querySelectorAll<HTMLButtonElement>("#view-switch [data-mode]")) {
       const on = b.dataset.mode === mode;
       b.classList.toggle("active", on);
@@ -814,6 +849,7 @@ export class App {
     this.reindexSoon();
     this.scm?.diffSoon();
     this.updateStatusSoon();
+    this.updateRenderButtonsSoon();
   }
 
   async flushSave(doc: OpenDoc) {
@@ -845,7 +881,7 @@ export class App {
     for (const p of paths) {
       const rel = this.rel(p);
       if (rel.startsWith(".folio/")) continue;
-      if (/^_quarto\.ya?ml$/.test(rel)) reloadConfig = true;
+      if (/^_quarto\.ya?ml$/.test(rel) || /(^|\/)_metadata\.ya?ml$/.test(rel)) reloadConfig = true;
       if (/\.bib$/.test(rel)) reloadConfig = true;
       const exists = await this.backend.exists(p).catch(() => false);
       if (exists !== this.files.includes(rel)) reloadList = true;
@@ -874,8 +910,12 @@ export class App {
       }
     }
     if (reloadList) this.files = await this.backend.openProject(this.root);
-    if (reloadConfig) await this.loadProjectConfig();
-    else this.reindex();
+    if (reloadConfig) {
+      await this.loadProjectConfig();
+      this.view.dispatch({ effects: refreshEffect.of(null) });
+      this.updateRenderButtons();
+      this.updateSlidesView();
+    } else this.reindex();
     this.scm?.refreshSoon();
     // documents deleted outside Folio (Finder, git checkout, …)
     for (const p of paths) {
@@ -1004,14 +1044,95 @@ export class App {
   // Rendering with quarto
   // -------------------------------------------------------------------------
 
+  /** True when the open document is a Reveal.js presentation. */
+  currentIsSlides(): boolean {
+    if (!this.current || fileKind(this.current.path) !== "markdown") return false;
+    return isRevealDoc(this.view.state.doc.toString(), inheritedFormats(this.rel(this.current.path), ctx.dirFormats, ctx.projectFormats, ctx.subProjects));
+  }
+
+  /**
+   * Name the top-bar buttons after what they will do for the open document: a Reveal.js deck
+   * renders on its own as slides, even inside a book (a whole-book render skips it).
+   */
+  updateRenderButtons() {
+    const slides = this.currentIsSlides();
+    const isBook = this.info?.type === "book";
+    const inBook = !this.current || isInBook(this.info, this.rel(this.current.path));
+    const btn = $("#render-chapter");
+    btn.textContent = slides ? "Render slides" : isBook ? (inBook ? "Render chapter" : "Render file") : "Render";
+    btn.title = slides ? "quarto render these slides and open them in the browser (⇧⌘R)" : `quarto render this ${isBook && inBook ? "chapter" : "file"} (⇧⌘R)`;
+    $("#export-pdf").title = slides
+      ? "Render the slides, open them in the browser and print to PDF from there"
+      : "Export PDF with Quarto (whole book for book projects)";
+  }
+  private updateRenderButtonsSoon = debounce(() => this.updateRenderButtons(), 400);
+
+  /** Rendered deck per source file, as Quarto last reported it. */
+  private slideOutputs = new Map<string, string>();
+  /** The deck loaded in the Reader iframe. */
+  private slidesLoaded: string | null = null;
+
+  /** Where the rendered deck for `src` is: where Quarto last said, its project's output dir, or beside the source. */
+  async slidesHtml(src: string): Promise<string | null> {
+    const html = src.replace(/\.\w+$/, ".html");
+    const relHtml = this.rel(html);
+    const subDir = nearestSubProject(relHtml, ctx.subProjects);
+    const outDir = subDir !== null ? ctx.subProjects.get(subDir)!.outputDir : this.info?.outputDir;
+    const inOutDir = outDir
+      ? subDir !== null
+        ? joinPath(this.root, subDir, outDir, relHtml.slice(subDir.length + 1))
+        : joinPath(this.root, outDir, relHtml)
+      : null;
+    // a nested project renders into its output dir; in the opened project a deck renders beside its source
+    const cands = subDir !== null ? [this.slideOutputs.get(src), inOutDir, html] : [this.slideOutputs.get(src), html, inOutDir];
+    for (const c of cands) if (c && (await this.backend.exists(c))) return c;
+    return null;
+  }
+
+  /** Reader on a Reveal.js document shows the deck Quarto rendered, in place of the text. */
+  async updateSlidesView(reload = false) {
+    const frame = $<HTMLIFrameElement>("#slides-frame");
+    const unload = () => {
+      if (!this.slidesLoaded) return;
+      frame.src = "about:blank"; // stops the deck (videos, timers) when it isn't on screen
+      this.slidesLoaded = null;
+    };
+    const doc = this.current;
+    const show = this.viewMode === "reader" && this.currentIsSlides();
+    document.body.classList.toggle("slides-mode", show);
+    $("#slides-view").hidden = !show;
+    if (!show || !doc) return unload();
+    const html = await this.slidesHtml(doc.path);
+    if (this.current !== doc || this.viewMode !== "reader") return; // moved on while we looked
+    $("#slides-empty").hidden = !!html;
+    frame.hidden = !html;
+    $("#slides-open").hidden = !html;
+    const status = $("#slides-status");
+    if (!html) {
+      status.textContent = this.rel(doc.path);
+      status.classList.remove("stale");
+      return unload();
+    }
+    const [ts, th] = await Promise.all([this.backend.mtime(doc.path), this.backend.mtime(html)]);
+    const stale = doc.dirty || (ts !== null && th !== null && ts > th + 1000);
+    status.textContent = stale ? `${this.rel(html)} · older than your edits: render again to update` : this.rel(html);
+    status.classList.toggle("stale", stale);
+    if (reload || this.slidesLoaded !== html) {
+      frame.src = this.backend.pageUrl(html) + `?t=${Date.now()}`;
+      this.slidesLoaded = html;
+    }
+  }
+
   async exportPdf() {
     if (!this.root) return;
+    // Reveal.js has no Quarto PDF format (--to pdf would make a LaTeX article): print the deck instead.
+    if (this.currentIsSlides()) return this.render(false, { printSlides: true });
     const book = this.info?.type === "book";
     if (!book && !this.current) return this.setSaveStatus("Open a document to export", true);
     return this.render(book, { to: "pdf" });
   }
 
-  async render(whole: boolean, opts: { to?: string } = {}) {
+  async render(whole: boolean, opts: { to?: string; printSlides?: boolean } = {}) {
     if (!this.root) return;
     if (this.current) await this.flushSave(this.current);
     if (!(await this.ensureRenderPython(whole || !this.current ? null : this.current.path))) return;
@@ -1040,8 +1161,23 @@ export class App {
     }
     if (res.ok) {
       let out = res.output;
+      const slides = !!target && this.currentIsSlides();
+      // a deck renders next to its source, even inside a book
+      if (!out && target && slides) out = target.replace(/\.\w+$/, ".html");
       if (!out && this.info?.outputDir && target) {
         out = joinPath(this.root, this.info.outputDir, this.rel(target).replace(/\.\w+$/, ".html"));
+      }
+      if (slides && out) this.slideOutputs.set(target!, out);
+      // Reader shows the deck in place: reload it there instead of opening the browser
+      if (slides && !opts.printSlides && this.viewMode === "reader" && this.current?.path === target) {
+        await this.updateSlidesView(true);
+        $("#log-panel").hidden = true;
+        return;
+      }
+      if (opts.printSlides) {
+        $("#log-title").textContent = "Slides rendered: print them to PDF from the browser";
+        log.textContent += "\nTo save the slides as PDF: in the browser press E (print view), then File → Print → Save as PDF.\n";
+        log.scrollTop = log.scrollHeight;
       }
       if (out) await this.backend.openExternal(out);
     }
@@ -1094,6 +1230,8 @@ export class App {
     $("#render-book").onclick = () => this.render(true);
     $("#run-all").onclick = () => this.runAll();
     $("#export-pdf").onclick = () => this.exportPdf();
+    $("#slides-render").onclick = () => this.render(false);
+    $("#slides-open").onclick = () => this.slidesLoaded && this.backend.openExternal(this.slidesLoaded);
     $("#toggle-lines").onclick = () => this.toggleLineNumbers();
     $("#outline").addEventListener("keydown", (e) => this.onSidebarKey(e));
     this.viewMode = this.loadViewMode();
